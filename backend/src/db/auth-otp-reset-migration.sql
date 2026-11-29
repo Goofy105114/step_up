@@ -1,7 +1,7 @@
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.auth_otp_challenges (
-  id UUID PRIMARY KEY DEFAULT extensions.uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT public.uuid_generate_v4(),
   provider_request_id TEXT NOT NULL UNIQUE,
   identifier TEXT NOT NULL,
   purpose VARCHAR(32) NOT NULL CHECK (purpose IN ('register','login','admin','checkout','password_reset')),
@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_otp_challenges_expiry
   ON public.auth_otp_challenges(expires_at);
 
 CREATE TABLE IF NOT EXISTS public.password_reset_tokens (
-  id UUID PRIMARY KEY DEFAULT extensions.uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT public.uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   token_hash CHAR(64) NOT NULL UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
