@@ -5,6 +5,7 @@ import { AppError } from '../middleware/errorHandler';
 import { randomBytes } from 'crypto';
 import { recordPolicyConsent } from '../services/legal-policy-consent';
 import { enqueueTransactionalEmail } from '../services/emailOutbox';
+import { fetchRazorpayOrderPayments } from '../services/razorpay';
 
 const router = Router();
 const genOrderNo = () => 'ORD-' + Date.now() + '-' + randomBytes(8).toString('hex');
@@ -333,6 +334,17 @@ router.post('/:id/cancel', authenticate, async (req: Request, res: Response) => 
     }
     if (['paid', 'partially_refunded', 'refunded'].includes(order.payment_status)) {
       throw new AppError('This order has a recorded or refunded payment. Contact support to arrange the correct payment resolution before cancellation.', 409);
+    }
+    if (order.payment_method === 'razorpay' && order.payment_status === 'pending' && order.payment_intent_id) {
+      // Verify with Razorpay while holding the order lock. A captured payment may
+      // not yet have reached the local webhook/verification handler.
+      const providerPayments = await fetchRazorpayOrderPayments(order.payment_intent_id);
+      if (providerPayments.some((payment: any) => ['authorized', 'captured'].includes(payment.status))) {
+        throw new AppError('A Razorpay payment is already authorized or captured. Refresh your orders before retrying cancellation.', 409);
+      }
+      if (providerPayments.some((payment: any) => !['failed', 'cancelled'].includes(payment.status))) {
+        throw new AppError('Razorpay payment status could not be safely confirmed. Please retry later or contact support.', 503);
+      }
     }
 
     await client.query('UPDATE orders SET status=$1,updated_at=NOW() WHERE id=$2', ['cancelled', order.id]);
