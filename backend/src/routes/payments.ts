@@ -4,6 +4,7 @@ import pool, { query } from '../db/pool';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { recordPolicyConsent } from '../services/legal-policy-consent';
+import { enqueueTransactionalEmail } from '../services/emailOutbox';
 import { createRazorpayOrder, fetchRazorpayPayment, fetchRazorpayOrderPayments, isRazorpayConfigured, verifyCheckoutSignature, verifyWebhookSignature } from '../services/razorpay';
 
 const router = Router();
@@ -250,6 +251,17 @@ router.post('/verify', authenticate, async (req: Request,res: Response) => {
       } else {
         await client.query("UPDATE orders SET payment_status='paid',status='confirmed',razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1",[order.id,razorpay_payment_id]);
         await client.query('INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3)',[order.id,'confirmed','Razorpay payment captured and verified']);
+        const customerEmailResult = await client.query('SELECT email FROM users WHERE id=$1', [current.user_id]);
+        const customerEmail = customerEmailResult.rows[0]?.email;
+        if (typeof customerEmail === 'string' && customerEmail.trim()) {
+          await enqueueTransactionalEmail(
+            client,
+            `order:${current.id}:created`,
+            'order_confirmation',
+            customerEmail,
+            { orderNumber: current.order_number },
+          );
+        }
         await client.query('DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE user_id=$1)',[req.user!.userId]);
       }
     } else if (!current.razorpay_payment_id) {
@@ -315,6 +327,17 @@ router.post('/webhook',async(req:Request,res:Response)=>{
           } else {
             await client.query("UPDATE orders SET payment_status='paid',status='confirmed',razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1",[current.id,payment.id]);
             await client.query('INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3)',[current.id,'confirmed','Razorpay payment captured via verified webhook']);
+            const customerEmailResult = await client.query('SELECT email FROM users WHERE id=$1', [current.user_id]);
+            const customerEmail = customerEmailResult.rows[0]?.email;
+            if (typeof customerEmail === 'string' && customerEmail.trim()) {
+              await enqueueTransactionalEmail(
+                client,
+                `order:${current.id}:created`,
+                'order_confirmation',
+                customerEmail,
+                { orderNumber: current.order_number },
+              );
+            }
             await client.query('DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE user_id=$1)',[current.user_id]);
           }
         } else if(!current.razorpay_payment_id){
