@@ -40,6 +40,18 @@ services:
       - key: MSG91_WIDGET_ID
         sync: false
 
+  - type: cron
+    name: stepup-auth-rate-limit-cleanup
+    runtime: node
+    rootDir: backend
+    schedule: "17 * * * *"
+    buildCommand: npm ci && npm run build
+    startCommand: npm run cleanup:auth-rate-limits
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
   - type: worker
     name: stepup-email-worker
     runtime: node
