@@ -5,6 +5,7 @@ import pool from './pool';
 const migrations = [
   { id: '2026-01-stepup-fit-research', file: 'stepup-fit-research-migration.sql' },
   { id: '2026-02-auth-otp-reset', file: 'auth-otp-reset-migration.sql' },
+  { id: '2026-03-auth-otp-resend-cap', file: 'auth-otp-resend-cap-migration.sql' },
   { id: '2026-03-customer-grievances', file: 'customer-grievances-migration.sql' },
   { id: '2026-04-order-seller-snapshots', file: 'order-seller-snapshots-migration.sql' },
   { id: '2026-05-order-policy-acceptances', file: 'order-policy-acceptances-migration.sql' },
