@@ -41,15 +41,15 @@ router.post('/otp/send',otpLimiter,async(req:Request,res:Response)=>{
 });
 router.post('/otp/resend',otpLimiter,async(req:Request,res:Response)=>{
  const requestId=String(req.body.request_id||'');if(!requestId||requestId.length>200)throw new AppError('Invalid OTP request',400);
- const claimed=await query("UPDATE auth_otp_challenges SET resend_count=resend_count+1,last_resent_at=NOW() WHERE provider_request_id=$1 AND consumed_at IS NULL AND expires_at>NOW() AND resend_count<3 RETURNING id",[requestId]);
+ const claimed=await query("UPDATE auth_otp_challenges SET resend_count=resend_count+1,last_resent_at=NOW() WHERE provider_request_id=$1 AND consumed_at IS NULL AND verified_at IS NULL AND expires_at>NOW() AND resend_count<3 RETURNING id",[requestId]);
  if(!claimed.rowCount)throw new AppError('OTP request expired or resend limit reached. Request a new code.',410);
  await resendOtp(requestId);res.json({success:true,message:'OTP resent'});
 });
 router.post('/otp/verify',authAttemptLimiter,async(req:Request,res:Response)=>{
  const requestId=String(req.body.request_id||''),otp=String(req.body.otp||'');
  if(!/^\d{4,8}$/.test(otp)||!requestId)throw new AppError('Enter a valid OTP',400);
- const found=await query("SELECT * FROM auth_otp_challenges WHERE provider_request_id=$1 AND consumed_at IS NULL AND expires_at>NOW()",[requestId]);
- const challenge=found.rows[0];if(!challenge)throw new AppError('OTP request expired or already used',410);
+ const claimed=await query("UPDATE auth_otp_challenges SET verify_attempt_count=verify_attempt_count+1 WHERE provider_request_id=$1 AND consumed_at IS NULL AND verified_at IS NULL AND expires_at>NOW() AND verify_attempt_count<5 RETURNING *",[requestId]);
+ const challenge=claimed.rows[0];if(!challenge)throw new AppError('OTP request expired, already verified, or verification limit reached',410);
  const accessToken=await verifyOtp(requestId,otp);
  const verifiedIdentifier=await verifyOtpAccessToken(accessToken);
  if(!sameIdentifier(challenge.identifier,verifiedIdentifier))throw new AppError('Verified contact does not match the requested contact',403);
