@@ -269,7 +269,7 @@ router.post('/verify', authenticate, async (req: Request,res: Response) => {
     }
     await client.query('COMMIT');
   } catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
-  return res.json({success:true,data:{order_number:order.order_number,payment_status:'paid'}});
+  return res.json({success:true,data:{order_number:order.order_number,payment_status:'paid',order_status:current.status,requires_manual_review:current.status==='cancelled'}});
 });
 
 router.post('/webhook',async(req:Request,res:Response)=>{
