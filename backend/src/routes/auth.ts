@@ -18,7 +18,7 @@ const authAttemptLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders
 const otpLimiter=rateLimit({windowMs:15*60*1000,limit:5,standardHeaders:true,legacyHeaders:false,message:{success:false,message:'Too many OTP requests. Try again later.'}});
 const normalizeIdentifier=(raw:string)=>{const value=String(raw||'').trim();if(value.includes('@')){const email=value.toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)||email.includes('..')||email.length>254)throw new AppError('Enter a valid email address',400);return email;}const digits=value.replace(/\D/g,'');if(!/^[6-9]\d{9}$/.test(digits))throw new AppError('Enter a valid 10-digit Indian mobile number',400);return '91'+digits;};
 const sameIdentifier=(a:string,b:string)=>a.includes('@')?a.toLowerCase()===b.toLowerCase():a.replace(/\D/g,'').slice(-10)===b.replace(/\D/g,'').slice(-10);
-const issueToken=(user:any)=>jwt.sign({userId:user.id,email:user.email,role:user.role},getJwtSecret(),{expiresIn:'7d'});
+const issueToken=(user:any)=>jwt.sign({userId:user.id,email:user.email,role:user.role,sessionVersion:Number(user.session_version??0)},getJwtSecret(),{expiresIn:'7d'});
 const issueVerifiedTicket=(challenge:any,identifier:string)=>jwt.sign({sub:challenge.id,purpose:challenge.purpose,identifier,kind:'otp_verified'},getJwtSecret(),{expiresIn:'10m'});
 
 router.post('/otp/send',otpLimiter,async(req:Request,res:Response)=>{
@@ -64,7 +64,7 @@ router.post('/otp/login',authAttemptLimiter,async(req:Request,res:Response)=>{
  const challenge=await query('SELECT * FROM auth_otp_challenges WHERE id=$1 AND verified_at IS NOT NULL AND consumed_at IS NULL AND expires_at>NOW()',[claims.sub]);
  if(!challenge.rows.length)throw new AppError('OTP verification has expired or was already used',410);
  const identifier=String(claims.identifier),contact=identifier.includes('@')?identifier:identifier.slice(-10);
- const found=identifier.includes('@')?await query('SELECT id,email,first_name,last_name,role,phone,avatar_url FROM users WHERE lower(email)=lower($1)',[contact]):await query("SELECT id,email,first_name,last_name,role,phone,avatar_url FROM users WHERE regexp_replace(phone,'[^0-9]','','g') LIKE $1",['%'+contact]);
+ const found=identifier.includes('@')?await query('SELECT id,email,first_name,last_name,role,phone,avatar_url,session_version FROM users WHERE lower(email)=lower($1)',[contact]):await query("SELECT id,email,first_name,last_name,role,phone,avatar_url,session_version FROM users WHERE regexp_replace(phone,'[^0-9]','','g') LIKE $1",['%'+contact]);
  const user=found.rows[0];if(!user)throw new AppError('Account not found',404);
  if(claims.purpose==='admin'&&!['admin','staff'].includes(user.role))throw new AppError('Admin access required',403);
  const consumed=await query('UPDATE auth_otp_challenges SET consumed_at=NOW() WHERE id=$1 AND consumed_at IS NULL AND expires_at>NOW() RETURNING id',[claims.sub]);if(!consumed.rowCount)throw new AppError('OTP verification has already been used',410);
@@ -113,7 +113,7 @@ router.post('/forgot-password',authAttemptLimiter,[emailRules],async(req:Request
 });
 router.post('/reset-password',authAttemptLimiter,[body('token').isLength({min:30,max:200}),body('new_password').custom(strongPassword).withMessage('Use 10–72 characters with uppercase, lowercase, a number and a symbol; no spaces.')],async(req:Request,res:Response)=>{
  const hash=hashResetToken(String(req.body.token)),passwordHash=await bcrypt.hash(req.body.new_password,12);
- const changed=await query('WITH claimed AS (UPDATE password_reset_tokens SET used_at=NOW() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW() RETURNING user_id), updated_user AS (UPDATE users SET password_hash=$2,updated_at=NOW() WHERE id=(SELECT user_id FROM claimed) RETURNING id) SELECT id FROM updated_user',[hash,passwordHash]);if(!changed.rowCount)throw new AppError('Reset link is invalid or expired. Request a new one.',400);
+ const changed=await query('WITH claimed AS (UPDATE password_reset_tokens SET used_at=NOW() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW() RETURNING user_id), updated_user AS (UPDATE users SET password_hash=$2,session_version=session_version+1,updated_at=NOW() WHERE id=(SELECT user_id FROM claimed) RETURNING id) SELECT id FROM updated_user',[hash,passwordHash]);if(!changed.rowCount)throw new AppError('Reset link is invalid or expired. Request a new one.',400);
  res.json({success:true,message:'Password updated successfully'});
 });
 router.get('/me',authenticate,async(req:Request,res:Response)=>{
@@ -123,7 +123,7 @@ router.get('/me',authenticate,async(req:Request,res:Response)=>{
 router.post('/change-password',authenticate,[body('current_password').notEmpty(),body('new_password').custom(strongPassword).withMessage('Use 10–72 characters with uppercase, lowercase, a number and a symbol; no spaces.')],async(req:Request,res:Response)=>{
  const {current_password,new_password}=req.body,result=await query('SELECT password_hash FROM users WHERE id=$1',[req.user!.userId]),user=result.rows[0];
  if(!user||!(await bcrypt.compare(current_password,user.password_hash)))throw new AppError('Current password is incorrect',400);
- const hash=await bcrypt.hash(new_password,12);await query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,req.user!.userId]);
+ const hash=await bcrypt.hash(new_password,12);await query('UPDATE users SET password_hash=$1,session_version=session_version+1,updated_at=NOW() WHERE id=$2',[hash,req.user!.userId]);
  return res.json({success:true,message:'Password updated'});
 });
 export default router;
