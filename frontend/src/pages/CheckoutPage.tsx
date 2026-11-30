@@ -14,7 +14,6 @@ export default function CheckoutPage() {
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [orderId, setOrderId] = useState('');
-  const [payment, setPayment] = useState('cod');
   const [paymentPending, setPaymentPending] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<any>(null);
@@ -29,6 +28,13 @@ export default function CheckoutPage() {
     queryFn: () => api.get('/users/addresses').then(r => r.data),
   });
   const savedAddresses = savedAddressesData?.data || [];
+  const { data: paymentStatus, isLoading: paymentStatusLoading, isError: paymentStatusError } = useQuery({
+    queryKey: ['payment-readiness'],
+    queryFn: () => api.get('/payments/status').then(response => response.data.data as { provider: string; available: boolean }),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const paymentReady = paymentStatus?.available === true;
   const { data: publishedPolicies = [], isLoading: policiesLoading } = useQuery({
     queryKey: ['legal-policy-index'],
     queryFn: () => api.get('/legal').then(response => response.data.data as Array<{ slug: string; title: string; content_hash: string }>),
@@ -118,6 +124,7 @@ export default function CheckoutPage() {
   };
 
   const placeOrder = async () => {
+    if (!paymentReady) { toast.error('Online payments are not configured yet. Your order has not been placed.'); return; }
     if (!checkoutPoliciesReady || !policyAccepted) { toast.error('Review and accept the published STEPUP policies before placing your order.'); return; }
     const policy_acceptances = requiredPolicySlugs.map(slug => {
       const policy = publishedPolicies.find(item => item.slug === slug)!;
@@ -134,8 +141,7 @@ export default function CheckoutPage() {
     }
     setPlacing(true);
     try {
-      if (payment === 'razorpay') {
-        setPaymentPending(true);
+      setPaymentPending(true);
         const scriptUrl = 'https://checkout.razorpay.com/v1/checkout.js';
         const loaded = await new Promise<boolean>((resolve) => {
           if ((window as any).Razorpay) return resolve(true);
@@ -145,7 +151,7 @@ export default function CheckoutPage() {
           script.onerror = () => resolve(false);
           document.body.appendChild(script);
         });
-        if (!loaded) throw new Error('Secure payment checkout could not be loaded. Please retry or choose Cash on Delivery.');
+        if (!loaded) throw new Error('Secure payment checkout could not be loaded. Your order has not been placed. Please retry later.');
         const created = await api.post('/payments/create-order', { shipping_address: addr, coupon_code: appliedCoupon?.code, policy_acceptances });
         const paymentOrder = created.data.data;
         await new Promise<void>((resolve, reject) => {
@@ -174,12 +180,6 @@ export default function CheckoutPage() {
           checkout.on('payment.failed', async (response: any) => { try { await api.post('/payments/cancel', { order_id: paymentOrder.order_id }); } catch { /* Keep the order available for status review if payment state cannot be confirmed. */ } reject(new Error(response.error?.description || 'Payment failed. Your cart is still available.')); });
           checkout.open();
         });
-      } else {
-        const res = await api.post('/orders', { shipping_address: addr, payment_method: 'cod', coupon_code: appliedCoupon?.code, policy_acceptances });
-        setOrderId(res.data.data.order_number);
-        await clearCart();
-        setStep(3);
-      }
     } catch (e: any) { toast.error(e.response?.data?.message || e.message || 'Unable to complete checkout'); }
     finally { setPlacing(false); setPaymentPending(false); }
   };
@@ -346,16 +346,27 @@ export default function CheckoutPage() {
                 <div className="card p-space-lg md:p-space-xl">
                   <span className="text-label-badge font-bold uppercase tracking-[0.06em] text-on-surface-variant block mb-space-md">Step 02 • Payment Method</span>
                   <div className="space-y-3 mb-space-md">
-                    <label className={`flex items-center gap-3 rounded-xl border p-space-md cursor-pointer ${payment === 'cod' ? 'border-primary bg-surface-container-low' : 'border-outline-variant/40'}`}>
-                      <input type="radio" name="payment-method" value="cod" checked={payment === 'cod'} onChange={() => setPayment('cod')} />
-                      <span className="material-symbols-outlined text-[24px] text-primary">payments</span>
-                      <span><span className="block text-label-md font-semibold text-on-surface">Cash on Delivery</span><span className="block text-body-sm text-on-surface-variant">Pay in Indian Rupees when your order arrives.</span></span>
-                    </label>
-                    <label className={`flex items-center gap-3 rounded-xl border p-space-md cursor-pointer ${payment === 'razorpay' ? 'border-primary bg-surface-container-low' : 'border-outline-variant/40'}`}>
-                      <input type="radio" name="payment-method" value="razorpay" checked={payment === 'razorpay'} onChange={() => setPayment('razorpay')} />
+                    <div className="flex items-start gap-3 rounded-xl border border-outline-variant/40 p-space-md">
                       <span className="material-symbols-outlined text-[24px] text-primary">credit_card</span>
-                      <span><span className="block text-label-md font-semibold text-on-surface">UPI, Cards & Netbanking</span><span className="block text-body-sm text-on-surface-variant">Secure payment powered by Razorpay. Availability depends on merchant account configuration.</span></span>
-                    </label>
+                      <span>
+                        <span className="block text-label-md font-semibold text-on-surface">UPI, Cards & Netbanking</span>
+                        <span className="block text-body-sm text-on-surface-variant">Secure checkout powered by Razorpay. Your order is confirmed only after Razorpay payment verification.</span>
+                      </span>
+                    </div>
+                    {paymentStatusLoading ? (
+                      <p className="text-body-sm text-on-surface-variant" role="status">Checking secure payment availability…</p>
+                    ) : paymentReady ? (
+                      <p className="text-body-sm text-secondary" role="status">Secure online checkout is configured.</p>
+                    ) : (
+                      <div className="rounded-lg border border-outline-variant/50 bg-surface-container-low p-3" role="alert">
+                        <p className="text-body-sm font-semibold text-on-surface">Online payments are not connected yet.</p>
+                        <p className="text-body-sm text-on-surface-variant mt-1">
+                          {paymentStatusError
+                            ? 'We could not verify payment availability. No order can be placed right now.'
+                            : 'STEPUP’s Razorpay merchant account and webhook must be configured before orders can be placed. Your cart will remain unchanged.'}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -389,11 +400,11 @@ export default function CheckoutPage() {
 
                 <div className="flex flex-col-reverse sm:flex-row gap-space-sm">
                   <button type="button" onClick={() => setStep(1)} disabled={placing} className="btn-outline flex-1 py-4 text-title-md font-semibold justify-center">Back to delivery details</button>
-                  <button onClick={placeOrder} disabled={placing} className="flex-1
+                  <button onClick={placeOrder} disabled={placing || paymentStatusLoading || !paymentReady || !checkoutPoliciesReady || !policyAccepted} className="flex-1
                   h-[52px] bg-primary-container text-on-primary rounded-full text-label-md font-semibold uppercase tracking-[0.04em] shadow-primary hover:bg-primary transition-all flex items-center justify-center gap-2 disabled:opacity-50">
                   <span className="material-symbols-outlined text-[18px]">lock</span>
-                  {placing ? (paymentPending ? 'Opening secure payment…' : 'Placing Order...') : payment === 'razorpay' ? 'Pay Securely with Razorpay' : 'Place Order — Cash on Delivery'}
-                  {!placing && <span className="material-symbols-outlined text-[18px]">arrow_forward</span>}
+                  {placing ? (paymentPending ? 'Opening secure payment…' : 'Verifying checkout…') : paymentReady ? 'Pay Securely with Razorpay' : 'Payments Not Configured'}
+                  {!placing && paymentReady && <span className="material-symbols-outlined text-[18px]">arrow_forward</span>}
                 </button>
                 </div>
                 <p className="text-body-sm text-on-surface-variant text-center">Prices and order totals are displayed in INR (₹).</p>
@@ -430,7 +441,7 @@ export default function CheckoutPage() {
             <div className="card p-space-md bg-surface-container-low text-center">
               <p className="text-body-sm text-on-surface-variant flex items-center justify-center gap-1">
                 <span className="material-symbols-outlined text-[16px] text-secondary">receipt_long</span>
-                An order summary will be available in your account after your order is placed.
+                An order summary will appear in your account only after a successful, verified payment.
               </p>
             </div>
           </div>
