@@ -40,11 +40,19 @@ export const authenticate = (req: Request, res: Response, next: NextFunction) =>
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
 
-  return query('SELECT id, email, role FROM users WHERE id = $1', [decoded.userId])
+  return query('SELECT id, email, role, session_version FROM users WHERE id = $1', [decoded.userId])
     .then(result => {
       const user = result.rows[0];
       if (!user) {
         return res.status(401).json({ success: false, message: 'Account is no longer available. Please sign in again.' });
+      }
+
+      const tokenSessionVersion = (decoded as JwtPayload & { sessionVersion?: number }).sessionVersion;
+      if (
+        !Number.isInteger(tokenSessionVersion) ||
+        tokenSessionVersion !== Number(user.session_version)
+      ) {
+        return res.status(401).json({ success: false, message: 'Your password or security settings changed. Please sign in again.' });
       }
 
       req.user = { userId: user.id, email: user.email, role: user.role };
