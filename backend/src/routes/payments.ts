@@ -4,9 +4,13 @@ import pool, { query } from '../db/pool';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { recordPolicyConsent } from '../services/legal-policy-consent';
-import { createRazorpayOrder, fetchRazorpayPayment, fetchRazorpayOrderPayments, verifyCheckoutSignature, verifyWebhookSignature } from '../services/razorpay';
+import { createRazorpayOrder, fetchRazorpayPayment, fetchRazorpayOrderPayments, isRazorpayConfigured, verifyCheckoutSignature, verifyWebhookSignature } from '../services/razorpay';
 
 const router = Router();
+
+router.get('/status', (_req: Request, res: Response) => {
+  return res.json({ success: true, data: { provider: 'razorpay', available: isRazorpayConfigured() } });
+});
 
 const validateOptionalBillingAddress = (billingAddress: any) => {
   if (billingAddress === undefined || billingAddress === null) return;
@@ -47,6 +51,9 @@ const validateOptionalBillingAddress = (billingAddress: any) => {
 };
 
 router.post('/create-order', authenticate, async (req: Request, res: Response) => {
+  if (!isRazorpayConfigured()) {
+    throw new AppError('Online checkout is not available yet. STEPUP has not finished configuring its payment account. No order has been placed.', 503);
+  }
   const address = req.body?.shipping_address;
   validateOptionalBillingAddress(req.body?.billing_address);
   const required = ['full_name','phone','line1','city','state','postal_code'];
