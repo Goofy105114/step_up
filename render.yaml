@@ -52,6 +52,24 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
+  - type: cron
+    name: stepup-expired-razorpay-payment-cleanup
+    runtime: node
+    rootDir: backend
+    schedule: "*/15 * * * *"
+    buildCommand: npm ci && npm run build
+    startCommand: npm run cleanup:expired-razorpay-payments
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
   - type: worker
     name: stepup-email-worker
     runtime: node
