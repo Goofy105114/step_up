@@ -3,10 +3,20 @@ import { AppError } from '../middleware/errorHandler';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
+const isConfiguredValue = (value: string | undefined) =>
+  Boolean(value?.trim() && !/(placeholder|your_|change[_-]?me|example)/i.test(value));
+
+/** True only when checkout and signed webhook processing can both be verified. */
+export function isRazorpayConfigured() {
+  return isConfiguredValue(process.env.RAZORPAY_KEY_ID) &&
+    isConfiguredValue(process.env.RAZORPAY_KEY_SECRET) &&
+    isConfiguredValue(process.env.RAZORPAY_WEBHOOK_SECRET);
+}
+
 const credentials = () => {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret || keyId.includes('placeholder') || keySecret.includes('placeholder')) {
+  if (!isConfiguredValue(keyId) || !isConfiguredValue(keySecret)) {
     throw new AppError('Online payments are not configured. Choose Cash on Delivery or contact the site administrator.', 503);
   }
   return { keyId, keySecret };
@@ -82,7 +92,7 @@ export function verifyCheckoutSignature(orderId: string, paymentId: string, sign
 
 export function verifyWebhookSignature(rawBody: Buffer, signature: string | undefined) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (!secret || !signature) return false;
+  if (!isConfiguredValue(secret) || !signature) return false;
   const expected = crypto.createHmac('sha256', secret).update(rawBody).digest();
   let received: Buffer;
   try { received = Buffer.from(signature, 'hex'); } catch { return false; }
