@@ -285,6 +285,48 @@ router.post('/webhook',async(req:Request,res:Response)=>{
     return res.status(400).json({error:'Invalid webhook payload'});
   }
 
+  if(event?.event==='payment.failed'){
+    const eventId=req.get('x-razorpay-event-id')?.trim();
+    const payment=event.payload?.payment?.entity;
+    if(!eventId || eventId.length>255) return res.status(400).json({error:'Missing or invalid Razorpay event ID'});
+    if(
+      !payment || typeof payment.id!=='string' || !payment.id.trim() || payment.id.length>255 ||
+      typeof payment.order_id!=='string' || !payment.order_id.trim() || payment.order_id.length>255 ||
+      payment.status!=='failed' ||
+      !Number.isSafeInteger(payment.amount) || payment.amount<=0 ||
+      payment.currency!=='INR'
+    ) return res.status(400).json({error:'Invalid failed payment payload'});
+
+    // A failed attempt is audit evidence only. It must not fail the STEPUP order:
+    // another attempt for the same Razorpay order may still be authorized or captured.
+    const found=await query('SELECT * FROM orders WHERE payment_intent_id=$1',[payment.order_id]);
+    const order=found.rows[0] || null;
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      let current:any=null;
+      if(order){
+        const locked=await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[order.id]);
+        current=locked.rows[0] || null;
+      }
+      const amountMatches=!!current && Number(payment.amount)===Math.round(Number(current.total_amount)*100);
+      const processingStatus=amountMatches ? 'processed' : 'unmatched';
+      const inserted=await client.query(
+        `INSERT INTO razorpay_webhook_events
+          (event_id,event_type,razorpay_payment_id,razorpay_order_id,order_id,amount_paise,currency,processing_status,processed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $8='processed' THEN NOW() ELSE NULL END)
+         ON CONFLICT (event_id) DO NOTHING
+         RETURNING event_id`,
+        [eventId,event.event,payment.id,payment.order_id,current?.id || null,payment.amount,payment.currency,processingStatus]
+      );
+      if(inserted.rowCount!==1){
+        await client.query('COMMIT');
+        return res.json({received:true,duplicate:true});
+      }
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+
   if(event?.event==='payment.captured'){
     const eventId=req.get('x-razorpay-event-id')?.trim();
     const payment=event.payload?.payment?.entity;
