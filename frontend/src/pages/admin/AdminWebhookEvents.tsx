@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Activity, ChevronLeft, ChevronRight, RefreshCw, ShieldAlert } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Activity, CheckCircle2, ChevronLeft, ChevronRight, RefreshCw, ShieldAlert } from 'lucide-react';
 import api from '../../lib/api';
 import { formatDate, formatPrice } from '../../lib/formatters';
 
@@ -25,7 +25,12 @@ type WebhookResponse = {
 };
 
 export default function AdminWebhookEvents() {
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
+  const reconcile = useMutation({
+    mutationFn: (eventId: string) => api.post(`/admin/razorpay/webhook-events/${encodeURIComponent(eventId)}/reconcile`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'razorpay-webhook-events'] }),
+  });
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
   const events = useQuery<WebhookResponse>({
@@ -83,12 +88,17 @@ export default function AdminWebhookEvents() {
               <td className="px-4 py-4"><p className="max-w-[220px] break-all text-xs font-bold text-gray-900">{event.event_type}</p><p className="mt-1 max-w-[220px] break-all font-mono text-[10px] text-gray-400">{event.event_id}</p></td>
               <td className="px-4 py-4"><p className="text-xs font-semibold text-gray-800">{event.order_number || (event.order_id ? 'Linked order' : 'Unmatched')}</p><p className="mt-1 font-mono text-[10px] text-gray-500">{event.razorpay_payment_id || event.razorpay_order_id || 'No provider reference'}</p></td>
               <td className="px-4 py-4 text-xs font-semibold text-gray-800">{money(event.amount_paise, event.currency)}</td>
-              <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold capitalize ${event.processing_status === 'processed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{event.processing_status}</span></td>
+              <td className="px-4 py-4">
+                <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold capitalize ${event.processing_status === 'processed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{event.processing_status}</span>
+                {event.processing_status === 'unmatched' && <button type="button" onClick={() => reconcile.mutate(event.event_id)} disabled={reconcile.isPending} className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 px-2.5 py-1.5 text-[10px] font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-50"><CheckCircle2 size={12}/>{reconcile.isPending ? 'Verifying…' : 'Verify & reconcile'}</button>}
+              </td>
               <td className="whitespace-nowrap px-4 py-4 text-xs text-gray-600">{event.received_at ? formatDate(event.received_at) : '—'}</td>
               <td className="whitespace-nowrap px-4 py-4 text-xs text-gray-600">{event.processed_at ? formatDate(event.processed_at) : '—'}</td>
             </tr>)}</tbody>
           </table></div>}
 
+        {reconcile.isError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">Reconciliation could not be completed. Refresh the event and verify its Razorpay payment state before retrying.</p>}
+        {reconcile.isSuccess && <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">Payment verified and webhook event reconciled. The event list has been refreshed.</p>}
         {!events.isLoading && !events.isError && pagination && <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
           <p className="text-xs text-gray-500">{pagination.total.toLocaleString('en-IN')} event(s) · Page {pagination.page} of {Math.max(pagination.total_pages, 1)}</p>
           <div className="flex items-center gap-2"><button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1 || events.isFetching} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold disabled:opacity-40"><ChevronLeft size={14}/> Previous</button><button type="button" onClick={() => setPage((current) => current + 1)} disabled={page >= (pagination.total_pages || 1) || events.isFetching} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold disabled:opacity-40">Next <ChevronRight size={14}/></button></div>

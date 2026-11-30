@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import pool, { query } from '../db/pool';
 import { authenticate, authorize } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
-import { fetchRazorpayPaymentRefunds } from '../services/razorpay';
+import { fetchRazorpayPayment, fetchRazorpayPaymentRefunds } from '../services/razorpay';
 import { enqueueTransactionalEmail } from '../services/emailOutbox';
 
 const router = Router();
@@ -37,6 +37,104 @@ router.get('/dashboard', authorize('admin'), async (_req: Request, res: Response
 });
 
 /* ── Orders ──────────────────────────────────────────────────────────── */
+/* Reconcile an unmatched captured-payment webhook after verifying it directly with Razorpay. */
+router.post('/razorpay/webhook-events/:eventId/reconcile', authorize('admin'), async (req: Request, res: Response) => {
+  const eventId = typeof req.params.eventId === 'string' ? req.params.eventId.trim() : '';
+  if (!eventId || eventId.length > 255) throw new AppError('Invalid webhook event ID', 400);
+
+  const eventResult = await query(
+    "SELECT * FROM razorpay_webhook_events WHERE event_id=$1 AND processing_status='unmatched'",
+    [eventId],
+  );
+  const event = eventResult.rows[0];
+  if (!event) throw new AppError('Unmatched webhook event not found; it may already be reconciled.', 404);
+
+  // Never trust the stored webhook payload alone: re-fetch the payment from Razorpay.
+  const providerPayment = await fetchRazorpayPayment(event.razorpay_payment_id);
+  if (
+    providerPayment.id !== event.razorpay_payment_id ||
+    providerPayment.order_id !== event.razorpay_order_id ||
+    providerPayment.status !== 'captured' ||
+    providerPayment.currency !== 'INR' ||
+    !Number.isSafeInteger(providerPayment.amount) ||
+    providerPayment.amount !== Number(event.amount_paise)
+  ) {
+    throw new AppError('Razorpay payment details do not match this webhook event.', 409);
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const lockedEventResult = await client.query(
+      "SELECT * FROM razorpay_webhook_events WHERE event_id=$1 AND processing_status='unmatched' FOR UPDATE",
+      [eventId],
+    );
+    const lockedEvent = lockedEventResult.rows[0];
+    if (!lockedEvent) throw new AppError('Webhook event was already reconciled.', 409);
+
+    const orderResult = await client.query(
+      'SELECT * FROM orders WHERE payment_intent_id=$1 FOR UPDATE',
+      [lockedEvent.razorpay_order_id],
+    );
+    const order = orderResult.rows[0];
+    if (!order) throw new AppError('No STEPUP order matches this Razorpay order yet.', 409);
+    if (Math.round(Number(order.total_amount) * 100) !== Number(lockedEvent.amount_paise)) {
+      throw new AppError('Webhook amount does not match the STEPUP order total.', 409);
+    }
+    if (order.razorpay_payment_id && order.razorpay_payment_id !== lockedEvent.razorpay_payment_id) {
+      throw new AppError('This order is already linked to a different Razorpay payment.', 409);
+    }
+
+    if (order.payment_status !== 'paid') {
+      if (order.status === 'cancelled') {
+        await client.query(
+          "UPDATE orders SET payment_status='paid',razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1",
+          [order.id, lockedEvent.razorpay_payment_id],
+        );
+        await client.query(
+          "INSERT INTO order_status_history (order_id,status,note) VALUES ($1,'cancelled',$2)",
+          [order.id, 'Captured Razorpay payment reconciled from unmatched webhook; manual refund review required and fulfilment remains cancelled.'],
+        );
+      } else {
+        await client.query(
+          "UPDATE orders SET payment_status='paid',status='confirmed',razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1",
+          [order.id, lockedEvent.razorpay_payment_id],
+        );
+        await client.query(
+          "INSERT INTO order_status_history (order_id,status,note) VALUES ($1,'confirmed',$2)",
+          [order.id, 'Razorpay payment captured and reconciled from unmatched webhook.'],
+        );
+        const userResult = await client.query('SELECT email FROM users WHERE id=$1', [order.user_id]);
+        const email = userResult.rows[0]?.email;
+        if (typeof email === 'string' && email.trim()) {
+          await enqueueTransactionalEmail(
+            client,
+            `order:${order.id}:created`,
+            'order_confirmation',
+            email,
+            { orderNumber: order.order_number },
+          );
+        }
+        await client.query('DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE user_id=$1)', [order.user_id]);
+      }
+    } else if (!order.razorpay_payment_id) {
+      await client.query('UPDATE orders SET razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1', [order.id, lockedEvent.razorpay_payment_id]);
+    }
+
+    await client.query(
+      "UPDATE razorpay_webhook_events SET order_id=$2,processing_status='processed',processed_at=NOW() WHERE event_id=$1",
+      [eventId, order.id],
+    );
+    await client.query('COMMIT');
+    return res.json({ success: true, data: { event_id: eventId, order_id: order.id, payment_status: 'paid', order_status: order.status === 'cancelled' ? 'cancelled' : 'confirmed' } });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
 /* Read-only Razorpay webhook audit. Sensitive payload/signature material is never returned. */
 router.get('/razorpay/webhook-events', authorize('admin'), async (req: Request, res: Response) => {
   const pageValue = req.query.page === undefined ? '1' : String(req.query.page);
