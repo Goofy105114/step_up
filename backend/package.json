@@ -11,7 +11,8 @@
     "db:seed": "npm run build && node dist/db/seed.js",
     "db:verify": "npm run build && node dist/db/verify.js",
     "start:email-worker": "node dist/workers/emailOutbox.js",
-    "cleanup:auth-rate-limits": "node dist/workers/cleanupAuthRateLimits.js"
+    "cleanup:auth-rate-limits": "node dist/workers/cleanupAuthRateLimits.js",
+    "cleanup:expired-razorpay-payments": "node dist/workers/cleanupExpiredRazorpayPayments.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
