@@ -1005,6 +1005,42 @@ router.post('/orders/:id/refund-confirmation', authorize('admin'), async (req: R
     const found = await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [req.params.id]);
     const order = found.rows[0];
     if (!order) throw new AppError('Order not found', 404);
+    // Repeated admin submissions and provider retries must be idempotent.
+    // The order row lock serializes concurrent confirmations for this order.
+    const existingRefund = await client.query(
+      `SELECT order_id,provider_payment_id,amount_paise,currency
+       FROM payment_refund_reconciliations
+       WHERE provider_refund_id=$1
+       FOR UPDATE`,
+      [providerRefundId],
+    );
+    if (existingRefund.rows[0]) {
+      const existing = existingRefund.rows[0];
+      if (
+        existing.order_id !== order.id ||
+        existing.provider_payment_id !== order.razorpay_payment_id ||
+        Number(existing.amount_paise) <= 0 ||
+        existing.currency !== 'INR'
+      ) {
+        throw new AppError('This Razorpay refund reference is already recorded against a different or inconsistent payment', 409);
+      }
+      const totals = await client.query(
+        'SELECT COALESCE(SUM(amount_paise),0)::bigint AS refunded FROM payment_refund_reconciliations WHERE order_id=$1',
+        [order.id],
+      );
+      const orderAmountPaise = Math.round(Number(order.total_amount) * 100);
+      const cumulativeRefundPaise = Number(totals.rows[0]?.refunded || 0);
+      await client.query('COMMIT');
+      return res.json({ success: true, data: {
+        order_id: order.id,
+        provider_refund_id: providerRefundId,
+        refund_amount_paise: Number(existing.amount_paise),
+        cumulative_refund_paise: cumulativeRefundPaise,
+        remaining_refundable_paise: Math.max(0, orderAmountPaise - cumulativeRefundPaise),
+        payment_status: order.payment_status,
+        already_reconciled: true,
+      } });
+    }
     if (order.payment_method !== 'razorpay' || !order.razorpay_payment_id) throw new AppError('Only orders with a recorded Razorpay payment can be reconciled here', 409);
     if (!['paid', 'partially_refunded'].includes(order.payment_status)) throw new AppError('Order is not in a refundable payment state', 409);
     if (!['cancelled', 'returned'].includes(order.status)) throw new AppError('A refund can only be recorded after cancellation or completion of the return workflow', 409);
