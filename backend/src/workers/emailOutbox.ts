@@ -43,6 +43,17 @@ async function claimBatch(): Promise<OutboxJob[]> {
   return result.rows as OutboxJob[];
 }
 
+/** Return claimed but not-yet-attempted jobs to the queue during graceful shutdown. */
+async function releaseUnprocessed(jobs: OutboxJob[]): Promise<void> {
+  if (!jobs.length) return;
+  await query(
+    `UPDATE public.transactional_email_outbox
+     SET status='pending', locked_at=NULL, attempts=GREATEST(0, attempts - 1)
+     WHERE id = ANY($1::bigint[]) AND status='processing'`,
+    [jobs.map(job => job.id)],
+  );
+}
+
 async function processJob(job: OutboxJob): Promise<void> {
   try {
     const messageId = await sendTransactionalEmail(job.event_type, job.recipient_email, job.payload || {});
@@ -84,9 +95,12 @@ async function run(): Promise<void> {
         await delay(POLL_INTERVAL_MS);
         continue;
       }
-      for (const job of jobs) {
-        if (stopping) break;
-        await processJob(job);
+      for (let index = 0; index < jobs.length; index += 1) {
+        if (stopping) {
+          await releaseUnprocessed(jobs.slice(index));
+          break;
+        }
+        await processJob(jobs[index]);
       }
     } catch (error) {
       console.error('[email-worker] polling failed; will retry', error instanceof Error ? error.message : 'unknown error');
