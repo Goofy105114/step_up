@@ -331,8 +331,8 @@ router.post('/:id/cancel', authenticate, async (req: Request, res: Response) => 
     if (!['pending', 'confirmed'].includes(order.status)) {
       throw new AppError('Order cannot be cancelled', 400);
     }
-    if (order.payment_status === 'paid') {
-      throw new AppError('This order has a recorded payment. Contact support to arrange a refund before cancellation.', 409);
+    if (['paid', 'partially_refunded', 'refunded'].includes(order.payment_status)) {
+      throw new AppError('This order has a recorded or refunded payment. Contact support to arrange the correct payment resolution before cancellation.', 409);
     }
 
     await client.query('UPDATE orders SET status=$1,updated_at=NOW() WHERE id=$2', ['cancelled', order.id]);
@@ -342,8 +342,21 @@ router.post('/:id/cancel', authenticate, async (req: Request, res: Response) => 
         [order.coupon_id]
       );
     }
-    await client.query('INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3)',
-      [order.id, 'cancelled', 'Cancelled by customer']);
+    const historyResult = await client.query(
+      'INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3) RETURNING id',
+      [order.id, 'cancelled', 'Cancelled by customer'],
+    );
+    const customerResult = await client.query('SELECT email FROM users WHERE id=$1', [order.user_id]);
+    const customerEmail = customerResult.rows[0]?.email;
+    if (typeof customerEmail === 'string' && customerEmail.trim()) {
+      await enqueueTransactionalEmail(
+        client,
+        `order:${order.id}:status-history:${historyResult.rows[0].id}`,
+        'order_cancelled',
+        customerEmail,
+        { orderNumber: order.order_number, note: 'Cancelled by customer' },
+      );
+    }
     const items = await client.query('SELECT * FROM order_items WHERE order_id=$1', [order.id]);
     for (const item of items.rows) {
       const restored = await client.query(
