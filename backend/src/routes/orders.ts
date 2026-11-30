@@ -66,7 +66,7 @@ router.post('/', authenticate, async (req: Request, res: Response) => {
         (typeof shipping_address.email !== 'string' || shipping_address.email.trim().length > 255))) {
     throw new AppError('One or more shipping address fields exceed the allowed length', 400);
   }
-  if (payment_method !== 'cod') throw new AppError('Online payments are not enabled. Choose Cash on Delivery.', 400);
+  throw new AppError('Cash on Delivery is currently disabled. Orders can only be created through Razorpay checkout after payment verification. No order has been placed.', 503);
   const phone = String(shipping_address.phone || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
   if (!/^[6-9]\d{9}$/.test(phone)) throw new AppError('Enter a valid Indian mobile number', 400);
   if (!/^\d{6}$/.test(String(shipping_address.postal_code || '').trim())) throw new AppError('Enter a valid 6-digit Indian PIN code', 400);
