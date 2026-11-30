@@ -22,6 +22,7 @@ const migrations = [
   { id: '2026-11-store-settings', file: 'store-settings-migration.sql' },
   { id: '2026-12-legal-policy-framework', file: 'legal-policy-framework-migration.sql' },
   { id: '2026-13-auth-session-version', file: 'auth-session-version-migration.sql' },
+  { id: '2026-14-auth-rate-limits', file: 'auth-rate-limits-migration.sql' },
   { id: '2026-11-supabase-public-privileges', file: 'supabase-public-privileges-migration.sql' },
   { id: '2026-11-transactional-email-outbox', file: 'transactional-email-outbox-migration.sql' },
 ];
