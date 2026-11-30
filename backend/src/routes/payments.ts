@@ -238,11 +238,13 @@ router.post('/verify', authenticate, async (req: Request,res: Response) => {
   const payment=await fetchRazorpayPayment(razorpay_payment_id);
   if(payment.order_id!==razorpay_order_id||payment.status!=='captured'||Number(payment.amount)!==Math.round(Number(order.total_amount)*100)||payment.currency!=='INR') throw new AppError('Payment is not captured for the expected order amount',409);
   const client=await pool.connect();
+  let verifiedOrderStatus: string = order.status;
   try {
     await client.query('BEGIN');
     const locked=await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[order.id]);
     const current=locked.rows[0];
     if(!current) throw new AppError('Payment order not found',404);
+    verifiedOrderStatus = current.status;
     if(current.razorpay_payment_id && current.razorpay_payment_id!==razorpay_payment_id) throw new AppError('This order is already linked to a different Razorpay payment',409);
     if(current.payment_status!=='paid'){
       if(current.status==='cancelled'){
@@ -250,6 +252,7 @@ router.post('/verify', authenticate, async (req: Request,res: Response) => {
         await client.query('INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3)',[order.id,'cancelled','Payment was captured after the order was cancelled. Manual refund review is required; fulfilment remains cancelled.']);
       } else {
         await client.query("UPDATE orders SET payment_status='paid',status='confirmed',razorpay_payment_id=$2,updated_at=NOW() WHERE id=$1",[order.id,razorpay_payment_id]);
+        verifiedOrderStatus = 'confirmed';
         await client.query('INSERT INTO order_status_history (order_id,status,note) VALUES ($1,$2,$3)',[order.id,'confirmed','Razorpay payment captured and verified']);
         const customerEmailResult = await client.query('SELECT email FROM users WHERE id=$1', [current.user_id]);
         const customerEmail = customerEmailResult.rows[0]?.email;
@@ -269,7 +272,7 @@ router.post('/verify', authenticate, async (req: Request,res: Response) => {
     }
     await client.query('COMMIT');
   } catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
-  return res.json({success:true,data:{order_number:order.order_number,payment_status:'paid',order_status:current.status,requires_manual_review:current.status==='cancelled'}});
+  return res.json({success:true,data:{order_number:order.order_number,payment_status:'paid',order_status:verifiedOrderStatus,requires_manual_review:verifiedOrderStatus==='cancelled'}});
 });
 
 router.post('/webhook',async(req:Request,res:Response)=>{
