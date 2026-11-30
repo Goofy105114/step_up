@@ -101,8 +101,8 @@ async function main(): Promise<void> {
          AND payment_intent_id IS NOT NULL
          AND created_at < NOW() - ($1::text || ' minutes')::interval
        ORDER BY created_at ASC
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2`,
+       LIMIT $2
+       FOR UPDATE SKIP LOCKED`,
       [RESERVATION_TTL_MINUTES, BATCH_SIZE],
     );
     candidates = result.rows;
