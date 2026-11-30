@@ -16,7 +16,7 @@ export function isRazorpayConfigured() {
 const credentials = () => {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!isConfiguredValue(keyId) || !isConfiguredValue(keySecret)) {
+  if (typeof keyId !== 'string' || typeof keySecret !== 'string' || !isConfiguredValue(keyId) || !isConfiguredValue(keySecret)) {
     throw new AppError('Online payments are not configured. Choose Cash on Delivery or contact the site administrator.', 503);
   }
   return { keyId, keySecret };
@@ -92,7 +92,7 @@ export function verifyCheckoutSignature(orderId: string, paymentId: string, sign
 
 export function verifyWebhookSignature(rawBody: Buffer, signature: string | undefined) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (!isConfiguredValue(secret) || !signature) return false;
+  if (typeof secret !== 'string' || !isConfiguredValue(secret) || !signature) return false;
   const expected = crypto.createHmac('sha256', secret).update(rawBody).digest();
   let received: Buffer;
   try { received = Buffer.from(signature, 'hex'); } catch { return false; }
