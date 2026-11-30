@@ -1135,15 +1135,33 @@ router.patch('/return-requests/:id', authorize('admin'), async (req: Request, re
     }
     const order = await client.query('SELECT status,order_number,user_id FROM orders WHERE id=$1 FOR UPDATE', [request.order_id]);
     if (!order.rows[0]) throw new AppError('Associated order not found', 404);
+    if (status === 'received' && order.rows[0].status !== 'delivered') {
+      throw new AppError('Only a delivered order can be completed as a received return', 409);
+    }
+    if (status === 'approved' && order.rows[0].status !== 'delivered') {
+      throw new AppError('Only a delivered order can have its return approved', 409);
+    }
     const note = `Return request ${status}: ${String(admin_note || 'No additional note').slice(0, 1000)}`;
     const updated = await client.query(
       `UPDATE return_requests SET status=$1,admin_note=$2,reviewed_by=$3,reviewed_at=NOW(),updated_at=NOW()
        WHERE id=$4 RETURNING *`,
       [status, admin_note ? String(admin_note).slice(0, 1000) : null, req.user!.userId, req.params.id]);
-    // Record the return decision without falsely changing the order's delivery status.
+    // A received return completes the return workflow and enables verified refund reconciliation.
+    // Keep the order and return-request transitions in the same transaction.
+    const historyStatus = status === 'received' ? 'returned' : order.rows[0].status;
+    if (status === 'received') {
+      const orderUpdated = await client.query(
+        `UPDATE orders SET status='returned',updated_at=NOW()
+         WHERE id=$1 AND status='delivered' RETURNING id`,
+        [request.order_id],
+      );
+      if (orderUpdated.rowCount !== 1) {
+        throw new AppError('Order status changed while completing the return. Refresh and try again.', 409);
+      }
+    }
     await client.query(
       'INSERT INTO order_status_history (order_id,status,note,created_by) VALUES ($1,$2,$3,$4)',
-      [request.order_id, order.rows[0].status, note, req.user!.userId]);
+      [request.order_id, historyStatus, note, req.user!.userId]);
     const returnRecipient = await client.query('SELECT email FROM users WHERE id=$1', [order.rows[0].user_id]);
     const returnEmail = returnRecipient.rows[0]?.email;
     if (typeof returnEmail === 'string' && returnEmail.trim()) {
