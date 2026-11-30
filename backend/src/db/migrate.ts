@@ -19,6 +19,7 @@ const migrations = [
   { id: '2026-03-razorpay-webhook-audit', file: 'razorpay-webhook-audit-migration.sql' },
   { id: '2026-04-payment-refund-reconciliation', file: 'payment-refund-reconciliation-migration.sql' },
   { id: '2026-05-partial-refund-reconciliation', file: 'partial-refund-reconciliation-migration.sql' },
+  { id: '2026-16-partial-refund-payment-status', file: 'partial-refund-payment-status-migration.sql' },
   { id: '2026-11-store-settings', file: 'store-settings-migration.sql' },
   { id: '2026-12-legal-policy-framework', file: 'legal-policy-framework-migration.sql' },
   { id: '2026-13-auth-session-version', file: 'auth-session-version-migration.sql' },
