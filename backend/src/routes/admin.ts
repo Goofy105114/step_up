@@ -222,8 +222,9 @@ router.patch('/orders/:id/status', async (req: Request, res: Response) => {
       }
       throw new AppError(`Order cannot move from ${order.status} to ${status}`, 409);
     }
-    if (statusChanged && status === 'cancelled' && order.payment_status === 'paid') {
-      throw new AppError('Refund the payment through the payment provider before cancelling this order.', 409);
+    if (statusChanged && status === 'cancelled' &&
+        ['paid', 'partially_refunded', 'refunded'].includes(order.payment_status)) {
+      throw new AppError('This order has a recorded or refunded payment. Resolve the payment through the provider reconciliation workflow before cancelling it.', 409);
     }
     if (!statusChanged && tracking_number === undefined && tracking_url === undefined && tracking_carrier === undefined) {
       await client.query('COMMIT');
