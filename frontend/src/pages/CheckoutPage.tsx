@@ -16,6 +16,7 @@ export default function CheckoutPage() {
   const [orderId, setOrderId] = useState('');
   const [payment, setPayment] = useState('cod');
   const [paymentPending, setPaymentPending] = useState(false);
+  const [paymentRequiresManualReview, setPaymentRequiresManualReview] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<any>(null);
   const [couponLoading, setCouponLoading] = useState(false);
@@ -172,6 +173,7 @@ export default function CheckoutPage() {
               try {
                 const verified = await api.post('/payments/verify', response);
                 setOrderId(verified.data.data.order_number);
+                setPaymentRequiresManualReview(verified.data.data.requires_manual_review === true);
                 await clearCart();
                 setStep(3);
                 resolve();
@@ -206,11 +208,11 @@ export default function CheckoutPage() {
                 </div>
               <div>
                 <div className="flex flex-wrap items-center gap-space-xs mb-2">
-                  <span className="bg-primary-fixed text-on-primary-fixed text-label-badge font-bold px-space-sm py-0.5 rounded-full uppercase">Order Confirmed</span>
+                  <span className="bg-primary-fixed text-on-primary-fixed text-label-badge font-bold px-space-sm py-0.5 rounded-full uppercase">{paymentRequiresManualReview ? 'Payment review required' : 'Order Confirmed'}</span>
                   
                 </div>
-                <h1 className="text-headline-lg font-semibold text-primary tracking-tight mb-2">Order {orderId} placed</h1>
-                <p className="text-body-lg text-on-surface-variant">Your order has been received. Payment and fulfilment status will be available in My Orders.</p>
+                <h1 className="text-headline-lg font-semibold text-primary tracking-tight mb-2">{paymentRequiresManualReview ? `Payment received for ${orderId}` : `Order ${orderId} placed`}</h1>
+                <p className="text-body-lg text-on-surface-variant">{paymentRequiresManualReview ? 'Your payment was captured after this order was cancelled. Fulfilment remains cancelled and our team must review the payment for a refund. Do not place another order for this payment.' : 'Your order has been received. Payment and fulfilment status will be available in My Orders.'}</p>
               </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-space-md">
