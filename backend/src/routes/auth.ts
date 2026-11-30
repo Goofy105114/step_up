@@ -41,8 +41,8 @@ router.post('/otp/send',otpLimiter,async(req:Request,res:Response)=>{
 });
 router.post('/otp/resend',otpLimiter,async(req:Request,res:Response)=>{
  const requestId=String(req.body.request_id||'');if(!requestId||requestId.length>200)throw new AppError('Invalid OTP request',400);
- const found=await query("SELECT id FROM auth_otp_challenges WHERE provider_request_id=$1 AND consumed_at IS NULL AND expires_at>NOW()",[requestId]);
- if(!found.rows.length)throw new AppError('OTP request expired. Request a new code.',410);
+ const claimed=await query("UPDATE auth_otp_challenges SET resend_count=resend_count+1,last_resent_at=NOW() WHERE provider_request_id=$1 AND consumed_at IS NULL AND expires_at>NOW() AND resend_count<3 RETURNING id",[requestId]);
+ if(!claimed.rowCount)throw new AppError('OTP request expired or resend limit reached. Request a new code.',410);
  await resendOtp(requestId);res.json({success:true,message:'OTP resent'});
 });
 router.post('/otp/verify',authAttemptLimiter,async(req:Request,res:Response)=>{
